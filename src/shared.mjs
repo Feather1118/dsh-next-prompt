@@ -8,6 +8,46 @@ export const NEXT_PROMPT_RPC_GET = 'get'
 export const NEXT_PROMPT_GHOST_ATTRIBUTE = 'data-dsh-next-prompt-ghost'
 export const NEXT_PROMPT_DEFAULT_MAX_REPLY_LENGTH = 160
 
+// Pure acknowledgements, thanks, greetings, praise and fillers. These make a
+// prediction feel like an autocomplete for "ok"/"好的" instead of a useful
+// next step. The list is matched after removing punctuation and whitespace,
+// so combinations such as "好的，谢谢！" or "OK, thanks" are rejected too.
+const BRIEF_ACKNOWLEDGEMENTS = [
+  '好的好的', '好的呀', '好的呢', '好的', '好吧', '好呀', '好滴', '好哒', '好嘞', '好呢', '好',
+  '行吧', '行呀', '行', '可以可以的', '可以的', '可以呀', '可以', '没问题', '没问题的',
+  '对的', '对', '是的', '是', '没错', '嗯嗯', '嗯', '哦哦', '哦', '噢',
+  '收到了', '收到', '明白了', '明白', '知道了', '知道', '了解了', '了解',
+  '非常感谢你', '非常感谢', '感谢你', '感谢您', '多谢你', '多谢您', '谢谢你', '谢谢您', '谢谢', '谢了',
+  '太感谢了', '感谢', '多谢', '辛苦你了', '辛苦啦', '辛苦了', '辛苦',
+  '哈哈哈哈哈', '哈哈哈哈', '哈哈哈', '哈哈', '好主意', '太好了', '不错', '很棒', '厉害', '赞', '牛',
+  '晚安', '早上好', '你好', '嗨',
+  'thankyouverymuch', 'thanksalot', 'manythanks', 'mypleasure', 'noworries',
+  'yourewelcome', 'goodmorning', 'goodnight', 'thankyou', 'thanks', 'thanku', 'thx', 'tysm', 'tyvm',
+  'gotit', 'understood', 'noted', 'soundsgood', 'willdo', 'alright', 'allright', 'wonderful', 'awesome',
+  'perfect', 'amazing', 'brilliant', 'excellent', 'lovely', 'okay', 'okie', 'okey', 'ok', 'kk', 'k',
+  'sure', 'fine', 'great', 'cool', 'nice', 'good', 'yes', 'yep', 'yeah', 'yup', 'no', 'nope', 'nah',
+  'lol', 'lmao', 'rofl', 'hello', 'hi', 'hey',
+]
+const BRIEF_ACKNOWLEDGEMENT_PATTERN = new RegExp(
+  `^(?:${[...BRIEF_ACKNOWLEDGEMENTS].sort((a, b) => b.length - a.length).join('|')}){1,4}$`,
+  'u',
+)
+
+/**
+ * Whether a reply contains only a short acknowledgement, courtesy phrase,
+ * greeting, praise or filler (optionally repeated and punctuated). Actionable
+ * short replies such as "先跑测试" or "用方案二" are not matched.
+ * @param {unknown} reply
+ * @returns {boolean}
+ */
+export function isBriefAcknowledgement(reply) {
+  if (typeof reply !== 'string') return false
+  const compact = reply.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, '')
+  if (compact === '') return reply.trim().length > 0
+  if (compact.length > 60) return false
+  return BRIEF_ACKNOWLEDGEMENT_PATTERN.test(compact)
+}
+
 /**
  * Normalize configured bounds without throwing on bad Loader input.
  * @param {{ autoPredict?: boolean, maxReplyLength?: number }} [options]
@@ -77,7 +117,8 @@ export function parsePredictionText(text, options = {}) {
     else if (typeof parsed.replies === 'string') candidate = parsed.replies
   }
   const { maxReplyLength } = resolvePromptOptions(options)
-  return normalizeReply(candidate, maxReplyLength)
+  const normalized = normalizeReply(candidate, maxReplyLength)
+  return isBriefAcknowledgement(normalized) ? '' : normalized
 }
 
 /**

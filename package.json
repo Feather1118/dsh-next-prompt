@@ -1,6 +1,6 @@
 {
   "name": "dsh-next-prompt",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Automatically predict one likely next user reply after every completed turn and show it as light Tab-completable text in the composer.",
   "private": true,
   "type": "module",

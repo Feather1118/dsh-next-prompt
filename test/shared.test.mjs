@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  isBriefAcknowledgement,
   matchCompletion,
   normalizeReply,
   parsePredictionText,
@@ -45,6 +46,25 @@ test('parsePredictionText sanitizes the reply with the same rules as before', ()
   assert.equal(parsePredictionText('{"reply":"  继续\\n吗？ "}', options), '继续 吗？')
   assert.equal(parsePredictionText(JSON.stringify({ reply: 'a'.repeat(50) }), { maxReplyLength: 20 }).length, 20)
   assert.equal(parsePredictionText('{"reply":42}', options), '')
+})
+
+test('brief acknowledgement, thanks, greeting and praise replies are discarded', () => {
+  for (const reply of [
+    'ok', 'OK!', 'Okay.', 'sure', 'thanks', 'Thank you very much!', 'Got it, thanks!', 'sounds good',
+    '好的', '好。', '好的，谢谢！', '嗯嗯', '收到。', '辛苦了', '感谢你', 'No', '👍',
+  ]) {
+    assert.equal(parsePredictionText(JSON.stringify({ reply }), options), '', reply)
+  }
+  for (const reply of [
+    '好的，先补测试。', '先跑测试。', '用方案二。', '继续', '可以，继续。',
+    'OK，那先改 README。', 'Thanks, please update the docs.',
+  ]) {
+    assert.equal(parsePredictionText(JSON.stringify({ reply }), options), reply, reply)
+  }
+  assert.equal(isBriefAcknowledgement('好的，谢谢！'), true)
+  assert.equal(isBriefAcknowledgement('...'), true)
+  assert.equal(isBriefAcknowledgement(''), false)
+  assert.equal(isBriefAcknowledgement('好的，先看日志。'), false)
 })
 
 test('matchCompletion matches a prefix of the single prediction and refuses unrelated or complete drafts', () => {
