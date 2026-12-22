@@ -7,11 +7,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rhadbangto/dsh-next-prompt.git"
+    "url": "https://github.com/Feather1118/dsh-next-prompt.git"
   },
-  "homepage": "https://github.com/rhadbangto/dsh-next-prompt#readme",
+  "homepage": "https://github.com/Feather1118/dsh-next-prompt#readme",
   "bugs": {
-    "url": "https://github.com/rhadbangto/dsh-next-prompt/issues"
+    "url": "https://github.com/Feather1118/dsh-next-prompt/issues"
   },
   "main": "./index.js",
   "exports": {
