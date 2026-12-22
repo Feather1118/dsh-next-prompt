@@ -1,0 +1,78 @@
+# Next-step suggestions
+
+English | [中文](README.zh.md)
+
+## Overview
+
+**Next-step suggestions** automatically predicts the single message you are most likely to send next and shows it as light ghost text directly inside the chat composer. Press **Tab** to accept the prediction as an editable draft, then **Enter** to send.
+
+Only that one light-colored prediction in the composer remains: there is no candidate strip, no candidate buttons, no label and no keyboard hint. Automatic prediction applies to every session while its composer is on screen; after each completed assistant reply the plugin generates one prediction.
+
+![Next-step suggestions](icon.svg)
+
+## Install
+
+1. Clone this repository locally.
+2. In DeepSeek Harness, open **Plugins** and choose **Add plugin**, then select the repository directory (the folder containing `package.json` and `cordis.patch.yml`).
+3. After installation, make sure the `next-prompt` row is enabled in the plugin list. Enable it manually if it is not enabled automatically.
+
+Requires DeepSeek Harness `0.3.0-rc.4` (or a compatible `0.3.x`). The repository includes the built `lib/client.js`, so installing the plugin does not require Node.js or a build step.
+
+This is a community plugin and is not affiliated with DeepSeek. It is released under the MIT License.
+
+## Use it
+
+- **Empty composer**: the single prediction appears in full as light ghost text whether or not the editor is focused. When focused, the caret must be at the end of the draft; unfocused has no such restriction.
+- **Draft matching the start of the prediction**: only the remaining suffix is previewed. For example, with “下一步是否要我继续检查文档？” typed as “下一步”, only “是否要我继续检查文档？” appears in light text.
+- **Tab** completes the current prefix into the full predicted message as one undoable edit. Tab is taken over only while the ghost is actually visible; otherwise it keeps its normal behavior (for example selecting an item in a `/` or `@` trigger menu).
+- **Enter** is sent through the normal composer flow. The plugin never sends automatically.
+- As soon as the draft no longer matches the prediction, the light text hides; otherwise it stays.
+- Each session keeps the one prediction for the current turn. The model is not asked again while nothing changed; a new turn invalidates the old prediction immediately. Nothing stale is shown while the new prediction is generated, which usually takes a few seconds.
+
+## When it stays hidden or does not run
+
+- The session is running; only normally completed turns (`completed`) trigger prediction.
+- While a session's composer is not mounted, no prediction is generated; opening the session lazily computes one for its current history.
+- The composer has attachments, reference chips, or a claimed command chip.
+- An unfocused editor still shows the light prediction as long as the draft matches. It hides when the editor is focused with the caret away from the end of the draft, or while an input-method composition is active.
+- A `/` or `@` trigger menu is open; Tab keeps going to the menu.
+- If the model returns no usable single prediction, or the request fails or times out, that turn shows no prediction; the next turn tries again.
+
+## Configuration
+
+The bundle inserts one `next-prompt` row in `cordis.patch.yml`. These are global options that apply to every session.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `autoPredict` | `true` | Generate predictions automatically. When off, the prediction model is not called; an existing ghost prediction can still be Tab-completed. |
+| `maxReplyLength` | `160` | Maximum characters in the single predicted reply; longer text ends with an ellipsis. |
+| `maxPredictionTokens` | `700` | Maximum output tokens, including reasoning, for one prediction request. |
+| `predictionTimeoutMs` | `20000` | Timeout for one prediction request in milliseconds. |
+
+Configuration takes effect when the plugin row is reloaded. Disabling or uninstalling the plugin removes its prediction RPC and inline ghost; no background call remains.
+
+## How it works
+
+- The Client registers only the `conversation.input.overlay` slot; it no longer registers `conversation.composer.dock`. The light text is drawn by the editor's own `::after` pseudo-element and inherits the editor typography. It still shows when the editor is unfocused if the draft matches the prediction; when focused it requires the caret at the end of the draft (and avoids IME composition). A trigger menu keeps Tab for itself, and Tab insertion still uses `captureInsertion` + `insertText`. When Lexical leaves a placeholder `<br>` in an empty paragraph, that break is hidden only while a prediction is visibly shown for an empty draft, so the ghost stays on the caret's line.
+- On demand the Host reads the session's passive state and latest history page (without resuming or modifying the session, and without writing anything to the session log), checks that the newest turn completed normally, and sends one tool-free auxiliary request to the session's currently selected model asking for a single `{"reply":"..."}`. The request contains only bounded recent user/assistant visible text, with no tool calls, reasoning or system context. If more than one is returned, only the first is used; unusable output is dropped for that turn.
+- Predictions live only in Host memory, cached per session and latest event cursor. Reloading the page or restarting the Host regenerates one on demand. Plugin disposal or a new turn aborts any in-flight prediction.
+- The plugin registers no tools and changes no system prompt, so the model-visible tools and instructions in conversations are unchanged.
+
+## Known limitations
+
+- **Additional model calls**: every opened session whose turn completes makes one extra prediction request on that session's current model; this consumes tokens and may incur cost. It is on by default and can be disabled with `autoPredict`, or bounded with `maxPredictionTokens` and `predictionTimeoutMs`.
+- Predictions are generated only while the session's composer is mounted and the Client is polling; sessions that are never opened are not precomputed. The first prediction after opening an old session or finishing a turn needs an extra model round trip.
+- Only plain-text drafts are predicted; a draft with reference chips or attachments does not show the ghost. Composer takeovers by other plugins hide it.
+- The ghost is a visual pseudo-element in the editor: it is not exposed in the accessibility tree or announced by screen readers. The candidate buttons and status announcement were removed as requested.
+- The model's guess from recent history may be inaccurate or off-topic; review accepted text before sending.
+- Inline ghost rendering relies on modern CSS (`:has()` and custom properties), supported by the current Electron and current mainstream browsers.
+
+## Development
+
+```sh
+npm install
+npm run build:client   # emits lib/client.js in the DSH Web module-loader factory format
+npm run test:unit     # shared parsing/matching, Host predictor and RPC, manifest/asset/style checks
+```
+
+The package entry points are `index.js` (Host) and `lib/client.js` (browser). `src/shared.mjs` holds the shared parsing and matching logic; `src/auto-predictor.mjs` owns transcript extraction, prompt composition, the model request and the per-session cache; `src/client/auto-client.ts` is the browser-side polling store.

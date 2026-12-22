@@ -1,0 +1,8 @@
+- insert:
+    - id: next-prompt
+      name: dsh-next-prompt
+      config:
+        autoPredict: true
+        maxReplyLength: 160
+        maxPredictionTokens: 700
+        predictionTimeoutMs: 20000

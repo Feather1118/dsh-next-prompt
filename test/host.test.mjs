@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Config, apply, inject, name } from '../index.js'
+
+function fakeContext() {
+  const resources = { handlers: [], effects: [], rpcDisposers: 0 }
+  const controller = {
+    async state() { return { cursor: -1, running: false, active: false } },
+    async events() { return { records: [], hasMore: false, cursor: -1 } },
+    async projections() { return null },
+  }
+  const scope = {
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') resources.effects.push(dispose)
+    },
+    connection: {
+      rpc: {
+        handle(channel, handler) {
+          resources.handlers.push({ channel, handler })
+          return async () => { resources.rpcDisposers += 1 }
+        },
+      },
+    },
+  }
+  const ctx = {
+    llm: {},
+    sessionController: controller,
+    logger: { warn() {} },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') resources.effects.push(dispose)
+    },
+    inject(deps, callback) {
+      assert.deepEqual(deps, ['connection'])
+      callback(scope)
+    },
+  }
+  return { ctx, resources }
+}
+
+test('Host registers the automatic prediction RPC without a model-facing tool', () => {
+  assert.equal(name, 'next-prompt')
+  assert.deepEqual(inject, ['llm', 'sessionController'])
+  assert.equal(typeof Config, 'function')
+  const { ctx, resources } = fakeContext()
+  apply(ctx, {})
+  assert.equal(resources.handlers.length, 1)
+  assert.equal(resources.handlers[0].channel, '/next-prompt-auto')
+})
+
+test('the RPC handler accepts owner reads and rejects invalid or foreign callers', async () => {
+  const { ctx, resources } = fakeContext()
+  apply(ctx, {})
+  const { handler } = resources.handlers[0]
+  const owner = { principal: { kind: 'owner' } }
+  const signal = new AbortController().signal
+
+  const empty = await handler('get', { sessionId: 'session-empty' }, signal, owner)
+  assert.deepEqual(empty, { ok: true, value: { state: 'none', reply: '' } })
+
+  const wrongMethod = await handler('set', { sessionId: 'session-empty' }, signal, owner)
+  assert.equal(wrongMethod.ok, false)
+  assert.equal(wrongMethod.error.code, 'next-prompt/forbidden')
+
+  const foreign = await handler('get', { sessionId: 'session-empty' }, signal, { principal: { kind: 'guest' } })
+  assert.equal(foreign.ok, false)
+  assert.equal(foreign.error.code, 'next-prompt/forbidden')
+
+  const malformed = await handler('get', { sessionId: '   ' }, signal, owner)
+  assert.equal(malformed.ok, false)
+  assert.equal(malformed.error.code, 'next-prompt/bad-request')
+
+  const nonString = await handler('get', null, signal, owner)
+  assert.equal(nonString.ok, false)
+  assert.equal(nonString.error.code, 'next-prompt/bad-request')
+})
+
+test('disposing the plugin releases the RPC and predictor effects', () => {
+  const { ctx, resources } = fakeContext()
+  apply(ctx, {})
+  assert.equal(resources.effects.length, 2)
+  for (const dispose of resources.effects) dispose()
+  assert.equal(resources.rpcDisposers, 1)
+})
