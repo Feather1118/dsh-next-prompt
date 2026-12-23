@@ -192,6 +192,56 @@ test('automatic prediction publishes pending then ready, then reuses the same cu
   predictor.dispose()
 })
 
+test('a fixed prediction model overrides the session route and honors a supported reasoning effort', async () => {
+  const controller = fakeController(completedEvents())
+  const llm = fakeLlm('{"reply":"下一步是否要我直接重构？"}')
+  const settings = {
+    ...SETTINGS,
+    predictProvider: 'openrouter',
+    predictModel: 'strong-model',
+    predictReasoningEffort: 'high',
+  }
+  const predictor = new AutoPredictor({ llm, controller, settings })
+  const signal = new AbortController().signal
+  assert.deepEqual(await predictor.get('s1', signal), { state: 'pending', reply: '' })
+  await predictor.entries.get('s1').done
+  assert.equal((await predictor.get('s1', signal)).state, 'ready')
+  assert.equal(controller.projectionCalls, 0)
+  assert.deepEqual(llm.calls[0].route, { provider: 'openrouter', model: 'strong-model' })
+  assert.equal(llm.calls[0].config.reasoningEffort, 'high')
+  predictor.dispose()
+})
+
+test('changing the prediction model invalidates cached predictions and falls back for unknown efforts', async () => {
+  const controller = fakeController(completedEvents())
+  const llm = fakeLlm('{"reply":"是否继续？"}')
+  const settings = { ...SETTINGS, predictProvider: '', predictModel: '', predictReasoningEffort: '' }
+  const predictor = new AutoPredictor({ llm, controller, settings })
+  const signal = new AbortController().signal
+  await predictor.get('s1', signal)
+  await predictor.entries.get('s1').done
+  assert.equal((await predictor.get('s1', signal)).state, 'ready')
+  assert.equal(controller.eventsCalls, 1)
+
+  settings.predictProvider = 'backup'
+  settings.predictModel = 'reasoning-model'
+  settings.predictReasoningEffort = 'high'
+  assert.deepEqual(await predictor.get('s1', signal), { state: 'pending', reply: '' })
+  await predictor.entries.get('s1').done
+  assert.equal((await predictor.get('s1', signal)).state, 'ready')
+  assert.equal(llm.calls.length, 2)
+  assert.equal(controller.eventsCalls, 2)
+  assert.deepEqual(llm.calls[1].route, { provider: 'backup', model: 'reasoning-model' })
+  assert.equal(llm.calls[1].config.reasoningEffort, 'high')
+
+  settings.predictReasoningEffort = 'unsupported-level'
+  assert.deepEqual(await predictor.get('s1', signal), { state: 'pending', reply: '' })
+  await predictor.entries.get('s1').done
+  assert.equal(llm.calls.length, 3)
+  assert.equal(llm.calls[2].config.reasoningEffort, 'low')
+  predictor.dispose()
+})
+
 test('running, non-completed and unreadable tails return none without a model call', async () => {
   const signal = new AbortController().signal
 

@@ -37,7 +37,7 @@ export function apply(ctx: Context): void {
             order: 45,
             label: () => translate('title'),
             locale: settingsLocaleNamespace,
-            inject: () => ({ scope }),
+            inject: () => ({ scope, connection: ctx.connection }),
           },
           SettingsSection,
         ),

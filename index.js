@@ -5,6 +5,8 @@ import { AutoPredictor } from './src/auto-predictor.mjs'
 import {
   NEXT_PROMPT_CHANNEL,
   NEXT_PROMPT_RPC_GET,
+  NEXT_PROMPT_RPC_MODEL_INFO,
+  NEXT_PROMPT_RPC_MODELS,
   resolvePromptOptions,
 } from './src/shared.mjs'
 
@@ -44,6 +46,8 @@ export const inject = ['llm', 'sessionController']
 
 const DEFAULT_MAX_PREDICTION_TOKENS = 700
 const DEFAULT_PREDICTION_TIMEOUT_MS = 20000
+const MODEL_LIST_PROVIDER_TIMEOUT_MS = 6000
+const MODEL_INFO_TIMEOUT_MS = 10000
 
 /** Profile-owned controls for automatic prediction. */
 export const Config = Schema.object({
@@ -72,6 +76,18 @@ export const Config = Schema.object({
     .default(DEFAULT_PREDICTION_TIMEOUT_MS)
     .volatile()
     .description('Time budget in milliseconds for one automatic prediction call.'),
+  predictProvider: Schema.string()
+    .default('')
+    .volatile()
+    .description('Optional provider route for prediction. Leave both prediction model fields empty to follow the session\'s current model.'),
+  predictModel: Schema.string()
+    .default('')
+    .volatile()
+    .description('Optional model id for prediction. Requires predictProvider; empty follows the session\'s current model.'),
+  predictReasoningEffort: Schema.string()
+    .default('')
+    .volatile()
+    .description('Optional reasoning effort id for the fixed prediction model. Empty uses the model\'s lowest available effort.'),
 })
 
 /** Volatile Config fields may arrive as live `Volatile<T>` wrappers (`.get()`); plain fixtures use raw values. */
@@ -102,6 +118,99 @@ export function settingsOf(config = {}) {
       const value = read('predictionTimeoutMs')
       return Number.isFinite(value) ? Math.max(2000, Math.min(120000, Math.trunc(value))) : DEFAULT_PREDICTION_TIMEOUT_MS
     },
+    get predictProvider() {
+      const value = read('predictProvider')
+      return typeof value === 'string' ? value.trim() : ''
+    },
+    get predictModel() {
+      const value = read('predictModel')
+      return typeof value === 'string' ? value.trim() : ''
+    },
+    get predictReasoningEffort() {
+      const value = read('predictReasoningEffort')
+      return typeof value === 'string' ? value.trim() : ''
+    },
+  }
+}
+
+/** @param {unknown} payload */
+function modelRouteOf(payload) {
+  if (payload === null || typeof payload !== 'object') return null
+  const provider = payload.provider
+  const model = payload.model
+  if (typeof provider !== 'string' || typeof model !== 'string') return null
+  const normalized = { provider: provider.trim(), model: model.trim() }
+  return normalized.provider !== '' && normalized.model !== '' && normalized.provider.length <= 200 && normalized.model.length <= 300
+    ? normalized
+    : null
+}
+
+function withTimeout(promise, ms) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timed out')), ms)
+    timer.unref?.()
+  })
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer))
+}
+
+/** List the providers/models currently configured in DSH for the prediction model picker. */
+async function listPredictionModels(llm, signal) {
+  signal?.throwIfAborted?.()
+  const rawProviders = await llm.listProviders()
+  const providers = (Array.isArray(rawProviders) ? rawProviders : [])
+    .filter(provider => provider !== null && typeof provider === 'object' && typeof provider.id === 'string' && provider.id !== '')
+    .map(provider => ({
+      id: provider.id,
+      name: typeof provider.name === 'string' && provider.name !== '' ? provider.name : provider.id,
+    }))
+  const models = []
+  const errors = []
+  await Promise.all(providers.map(async provider => {
+    try {
+      signal?.throwIfAborted?.()
+      const list = await withTimeout(llm.listModels(provider.id), MODEL_LIST_PROVIDER_TIMEOUT_MS)
+      if (!Array.isArray(list)) return
+      for (const model of list) {
+        if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || model.id === '') continue
+        models.push({
+          provider: provider.id,
+          id: model.id,
+          name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id,
+        })
+      }
+    } catch (error) {
+      if (signal?.aborted) return
+      errors.push({ provider: provider.id, message: error instanceof Error ? error.message : String(error) })
+    }
+  }))
+  signal?.throwIfAborted?.()
+  return { providers, models, errors }
+}
+
+/** Resolve the available reasoning efforts for one selected prediction model. */
+async function predictionModelInfo(llm, route, signal) {
+  const timeout = AbortSignal.timeout(MODEL_INFO_TIMEOUT_MS)
+  const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+  const info = await llm.resolveModelInfo(route.provider, route.model, combined)
+  const efforts = []
+  const rawEfforts = info !== null && typeof info === 'object' && info.reasoning !== null && typeof info.reasoning === 'object'
+    ? info.reasoning.efforts
+    : []
+  for (const effort of Array.isArray(rawEfforts) ? rawEfforts : []) {
+    if (effort === null || typeof effort !== 'object' || typeof effort.id !== 'string' || effort.id === '') continue
+    efforts.push({
+      id: effort.id,
+      name: typeof effort.name === 'string' && effort.name !== '' ? effort.name : effort.id,
+      ...(typeof effort.description === 'string' && effort.description !== '' ? { description: effort.description } : {}),
+    })
+  }
+  return {
+    provider: route.provider,
+    model: route.model,
+    name: typeof info?.name === 'string' && info.name !== '' ? info.name : route.model,
+    efforts,
+    defaultEffort: typeof info?.reasoning?.defaultEffort === 'string' ? info.reasoning.defaultEffort : null,
   }
 }
 
@@ -136,7 +245,7 @@ export function apply(ctx, config = {}) {
       const dispose = scope.connection.rpc.handle(
         NEXT_PROMPT_CHANNEL,
         async (method, payload, signal, peer) => {
-          if (peer.principal.kind !== 'owner' || method !== NEXT_PROMPT_RPC_GET) {
+          if (peer.principal.kind !== 'owner') {
             return {
               ok: false,
               error: {
@@ -146,14 +255,37 @@ export function apply(ctx, config = {}) {
               },
             }
           }
-          const sessionId = sessionIdOf(payload)
-          if (sessionId === null) {
-            return {
-              ok: false,
-              error: { code: 'next-prompt/bad-request', message: 'sessionId is required.', details: {} },
-            }
-          }
           try {
+            if (method === NEXT_PROMPT_RPC_MODELS) {
+              return { ok: true, value: await listPredictionModels(ctx.llm, signal) }
+            }
+            if (method === NEXT_PROMPT_RPC_MODEL_INFO) {
+              const route = modelRouteOf(payload)
+              if (route === null) {
+                return {
+                  ok: false,
+                  error: { code: 'next-prompt/bad-request', message: 'provider and model are required.', details: {} },
+                }
+              }
+              return { ok: true, value: await predictionModelInfo(ctx.llm, route, signal) }
+            }
+            if (method !== NEXT_PROMPT_RPC_GET) {
+              return {
+                ok: false,
+                error: {
+                  code: 'next-prompt/forbidden',
+                  message: 'Unsupported Next-step prediction method.',
+                  details: {},
+                },
+              }
+            }
+            const sessionId = sessionIdOf(payload)
+            if (sessionId === null) {
+              return {
+                ok: false,
+                error: { code: 'next-prompt/bad-request', message: 'sessionId is required.', details: {} },
+              }
+            }
             const value = await predictor.get(sessionId, signal)
             return { ok: true, value }
           } catch (error) {

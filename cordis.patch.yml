@@ -6,3 +6,6 @@
         maxReplyLength: 160
         maxPredictionTokens: 700
         predictionTimeoutMs: 20000
+        predictProvider: ''
+        predictModel: ''
+        predictReasoningEffort: ''

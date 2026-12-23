@@ -5,6 +5,8 @@
 
 export const NEXT_PROMPT_CHANNEL = '/next-prompt-auto'
 export const NEXT_PROMPT_RPC_GET = 'get'
+export const NEXT_PROMPT_RPC_MODELS = 'models'
+export const NEXT_PROMPT_RPC_MODEL_INFO = 'model-info'
 export const NEXT_PROMPT_GHOST_ATTRIBUTE = 'data-dsh-next-prompt-ghost'
 export const NEXT_PROMPT_DEFAULT_MAX_REPLY_LENGTH = 160
 

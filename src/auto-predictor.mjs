@@ -204,6 +204,36 @@ export class AutoPredictor {
     this.checking = new Map()
     /** @type {Map<string, number>} */
     this.epochs = new Map()
+    this.settingsKey = null
+    this.revision = 0
+  }
+
+  /** Drop every cached prediction when a Settings value changed. */
+  syncSettings() {
+    const key = JSON.stringify([
+      this.settings.autoPredict !== false,
+      this.settings.maxReplyLength,
+      this.settings.maxPredictionTokens,
+      this.settings.predictionTimeoutMs,
+      this.settings.predictProvider ?? '',
+      this.settings.predictModel ?? '',
+      this.settings.predictReasoningEffort ?? '',
+    ])
+    if (this.settingsKey === key) return
+    const changed = this.settingsKey !== null
+    this.settingsKey = key
+    if (changed) this.invalidateAll()
+  }
+
+  /** Abort in-flight calls and forget every cached prediction across sessions. */
+  invalidateAll() {
+    this.revision += 1
+    for (const entry of this.entries.values()) {
+      entry.controller.abort(new Error('next-prompt settings changed'))
+    }
+    this.entries.clear()
+    this.checked.clear()
+    this.checking.clear()
   }
 
   /** @param {string} sessionId */
@@ -224,6 +254,7 @@ export class AutoPredictor {
    * @param {AbortSignal | undefined} signal - Cancels only this read request.
    */
   async get(sessionId, signal) {
+    this.syncSettings()
     if (this.settings.autoPredict === false) return AUTO_NONE
     if (typeof sessionId !== 'string' || sessionId === '') return AUTO_NONE
     signal?.throwIfAborted()
@@ -267,6 +298,7 @@ export class AutoPredictor {
    */
   async refresh(sessionId, cursor, signal) {
     const epoch = this.epochs.get(sessionId) ?? 0
+    const revision = this.revision
     try {
       const page = await this.controller.events({
         address: { kind: 'session', sessionId },
@@ -274,7 +306,7 @@ export class AutoPredictor {
         maxMessages: MAX_HISTORY_MESSAGES,
       }, signal)
       signal?.throwIfAborted()
-      if ((this.epochs.get(sessionId) ?? 0) !== epoch) return AUTO_NONE
+      if ((this.epochs.get(sessionId) ?? 0) !== epoch || this.revision !== revision) return AUTO_NONE
       const events = Array.isArray(page?.records)
         ? page.records.map(record => record?.event).filter(Boolean)
         : []
@@ -285,7 +317,7 @@ export class AutoPredictor {
         return AUTO_NONE
       }
       const route = await this.routeFor(sessionId, events, signal)
-      if ((this.epochs.get(sessionId) ?? 0) !== epoch) return AUTO_NONE
+      if ((this.epochs.get(sessionId) ?? 0) !== epoch || this.revision !== revision) return AUTO_NONE
       if (route === null) {
         this.checked.set(sessionId, cursor)
         return AUTO_NONE
@@ -319,6 +351,9 @@ export class AutoPredictor {
    * @param {AbortSignal | undefined} signal
    */
   async routeFor(sessionId, events, signal) {
+    const provider = typeof this.settings.predictProvider === 'string' ? this.settings.predictProvider : ''
+    const model = typeof this.settings.predictModel === 'string' ? this.settings.predictModel : ''
+    if (provider !== '' && model !== '') return { provider, model }
     try {
       const result = await this.controller.projections({ sessionId }, signal)
       const selection = result?.values?.modelSelection
@@ -350,14 +385,19 @@ export class AutoPredictor {
         entry.controller.signal,
         (_controls, model) => {
           const efforts = Array.isArray(model?.reasoning?.efforts) ? model.reasoning.efforts : []
-          const low = efforts.length > 0 && typeof efforts[0]?.id === 'string' && efforts[0].id !== ''
+          const requested = typeof this.settings.predictReasoningEffort === 'string'
+            ? this.settings.predictReasoningEffort
+            : ''
+          const chosen = requested !== '' ? efforts.find(effort => effort?.id === requested) : undefined
+          const lowest = efforts.length > 0 && typeof efforts[0]?.id === 'string' && efforts[0].id !== ''
             ? efforts[0].id
             : undefined
+          const effort = typeof chosen?.id === 'string' && chosen.id !== '' ? chosen.id : lowest
           const ceiling = Number.isFinite(model?.defaultMaxTokens)
             ? Math.min(model.defaultMaxTokens, this.settings.maxPredictionTokens)
             : this.settings.maxPredictionTokens
           return {
-            ...(low === undefined ? {} : { reasoningEffort: low }),
+            ...(effort === undefined ? {} : { reasoningEffort: effort }),
             maxTokens: Math.max(64, Math.min(MAX_TOKENS_CEILING, ceiling)),
           }
         },
