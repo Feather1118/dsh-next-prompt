@@ -41,7 +41,7 @@ This is a community plugin and is not affiliated with DeepSeek. It is released u
 
 ## Configuration
 
-Open **Settings → Next-step suggestions** in DSH to edit the global options below directly. Change values and click **Save settings**; the values are stored in the current DSH profile and take effect for the next prediction immediately. **Restore defaults** clears the overrides. No manual edit of `cordis.patch.yml` or DSH restart is needed. The **Prediction model** dropdown follows the current session's model by default, or you can pin any currently configured model. After pinning a model, a **Reasoning effort** dropdown shows the efforts that model supports; **Auto** uses its lowest available effort.
+Open **Settings → Next-step suggestions** in DSH to edit the global options below directly. Change values and click **Save settings**; the values are stored in the current DSH profile and take effect for the next prediction immediately. **Restore defaults** clears the overrides. No manual edit of `cordis.patch.yml` or DSH restart is needed. The **Prediction model** dropdown follows the current session's model by default, or you can pin any currently configured model. After pinning a model, a **Reasoning effort** dropdown shows the efforts that model supports; **Auto** uses its lowest available effort. Providers supplied by the Our Free Model plugin (`our-free-model`, `our-free-model-region`) are marked `provided by our-free-model` in their group heading, their models get a `[our-free-model]` prefix, and a note below the dropdown explains the marker.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

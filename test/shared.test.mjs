@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   isBriefAcknowledgement,
+  isOurFreeModelProvider,
   matchCompletion,
   normalizeReply,
   parsePredictionText,
@@ -9,6 +10,16 @@ import {
 } from '../src/shared.mjs'
 
 const options = resolvePromptOptions({ maxReplyLength: 160 })
+
+test('isOurFreeModelProvider identifies both Our Free Model routes only', () => {
+  assert.equal(isOurFreeModelProvider('our-free-model'), true)
+  assert.equal(isOurFreeModelProvider('our-free-model-region'), true)
+  assert.equal(isOurFreeModelProvider(' OUR-FREE-MODEL '), true)
+  assert.equal(isOurFreeModelProvider('deepseek'), false)
+  assert.equal(isOurFreeModelProvider('my-our-free-model'), false)
+  assert.equal(isOurFreeModelProvider('our-free-modelish'), false)
+  assert.equal(isOurFreeModelProvider(null), false)
+})
 
 test('normalizeReply produces one bounded line', () => {
   assert.equal(normalizeReply('  下一步\n是否要\t继续？  ', 160), '下一步 是否要 继续？')

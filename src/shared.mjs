@@ -10,6 +10,13 @@ export const NEXT_PROMPT_RPC_MODEL_INFO = 'model-info'
 export const NEXT_PROMPT_GHOST_ATTRIBUTE = 'data-dsh-next-prompt-ghost'
 export const NEXT_PROMPT_DEFAULT_MAX_REPLY_LENGTH = 160
 
+/** Providers registered by the Our Free Model plugin (`our-free-model` and `our-free-model-region`). */
+export function isOurFreeModelProvider(provider) {
+  if (typeof provider !== 'string') return false
+  const id = provider.trim().toLowerCase()
+  return id === 'our-free-model' || id.startsWith('our-free-model-')
+}
+
 // Pure acknowledgements, thanks, greetings, praise and fillers. These make a
 // prediction feel like an autocomplete for "ok"/"好的" instead of a useful
 // next step. The list is matched after removing punctuation and whitespace,

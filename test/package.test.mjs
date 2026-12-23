@@ -58,6 +58,7 @@ test('client bundle is wrapped for the DSH Web module loader and carries no diag
   assert.equal((read('index.js').match(/\.volatile\(\)/g) ?? []).length, 7)
   assert.ok(bundle.includes('predictProvider'))
   assert.ok(bundle.includes('model-info'))
+  assert.ok(bundle.includes('our-free-model'))
 })
 
 test('ghost styles cover the empty editor, a text prefix, and the composing state', () => {

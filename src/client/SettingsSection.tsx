@@ -11,6 +11,7 @@ import {
   NEXT_PROMPT_CHANNEL,
   NEXT_PROMPT_RPC_MODEL_INFO,
   NEXT_PROMPT_RPC_MODELS,
+  isOurFreeModelProvider,
 } from '../shared.mjs'
 
 interface ConfigValue {
@@ -153,8 +154,10 @@ function decodeModelChoice(value: string): { provider: string; model: string } {
   return { provider: '', model: '' }
 }
 
-const modelOptionText = (model: ModelOption): string =>
-  model.name !== '' && model.name !== model.id ? `${model.name} (${model.id})` : model.id
+const modelOptionText = (model: ModelOption, tag: string): string => {
+  const base = model.name !== '' && model.name !== model.id ? `${model.name} (${model.id})` : model.id
+  return isOurFreeModelProvider(model.provider) && tag !== '' ? `${tag} ${base}` : base
+}
 
 const styles: Record<string, CSSProperties> = {
   section: { display: 'grid', gap: '14px', maxWidth: '680px', padding: '16px 0 32px', color: COLOR_PRIMARY },
@@ -380,6 +383,8 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
     }
     group.options.unshift({ provider: selectedProvider, id: selectedModel, name: selectedModel })
   }
+  const hasOfmModels = modelList.models.some(model => isOurFreeModelProvider(model.provider))
+    || (hasFixedModel && isOurFreeModelProvider(selectedProvider))
   const effortMatchesPair = hasFixedModel && effortState.key === pairKey
   const selectedEffortInList = effortMatchesPair && effortState.efforts.some(effort => effort.id === shown.predictReasoningEffort)
   const extraEffort = effortMatchesPair && shown.predictReasoningEffort !== '' && !selectedEffortInList
@@ -428,6 +433,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
             <span id="dsh-next-prompt-model-hint" style={styles.hint}>{label('modelHint')}</span>
             {modelList.loading ? <span style={styles.hint}>{label('modelLoading')}</span> : null}
             {modelList.failed ? <span style={{ ...styles.hint, color: COLOR_ERROR }}>{label('modelLoadFailed')}</span> : null}
+            {hasOfmModels ? <span style={styles.hint}>{label('ofmFootnote')}</span> : null}
           </div>
           <div style={styles.control}>
             <select
@@ -443,10 +449,13 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
             >
               <option value="">{label('modelFollow')}</option>
               {[...modelGroups.entries()].map(([providerId, group]) => (
-                <optgroup key={providerId} label={group.name}>
+                <optgroup
+                  key={providerId}
+                  label={isOurFreeModelProvider(providerId) ? `${group.name} · ${label('ofmProviderNote')}` : group.name}
+                >
                   {group.options.map(model => (
                     <option key={`${model.provider}\u0000${model.id}`} value={encodeModelChoice(model.provider, model.id)}>
-                      {modelOptionText(model)}
+                      {modelOptionText(model, label('ofmModelTag'))}
                     </option>
                   ))}
                 </optgroup>
