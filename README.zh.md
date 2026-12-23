@@ -16,7 +16,7 @@
 2. 在 DeepSeek Harness 的 **插件（Plugins）** 页面选择 **添加插件（Add plugin）**，然后选中本仓库目录（包含 `package.json` 和 `cordis.patch.yml` 的那一层）。
 3. 安装后在插件列表中确认 `next-prompt` 已启用。如果该行未自动启用，请手动开启。
 
-需要 DeepSeek Harness `0.3.0-rc.4`（或兼容的 `0.3.x`）。仓库已包含构建好的 `lib/client.js`，直接安装不需要 Node.js 或构建步骤。
+需要 DeepSeek Harness `0.3.0-rc.5`（或兼容的 `0.3.x`）。仓库已包含构建好的 `lib/client.js`，直接安装不需要 Node.js 或构建步骤。
 
 这是一个社区插件，与 DeepSeek 官方无关。项目以 MIT 许可证发布。
 

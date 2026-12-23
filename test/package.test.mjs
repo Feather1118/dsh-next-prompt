@@ -11,7 +11,7 @@ const manifest = JSON.parse(read('package.json'))
 test('manifest describes a local Web bundle with display resources and all packaged files', () => {
   assert.equal(manifest.name, 'dsh-next-prompt')
   assert.equal(manifest.type, 'module')
-  assert.equal(manifest.engines.dsh, '^0.3.0-rc.4')
+  assert.equal(manifest.engines.dsh, '^0.3.0-rc.5')
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-connection'))
@@ -40,7 +40,8 @@ test('icon is a self-contained 36px SVG without scripts or text', () => {
 })
 
 test('client bundle is wrapped for the DSH Web module loader and carries no diagnostics', () => {
-  const bundle = read('lib/client.js')
+  // Git for Windows may check the built file out with CRLF; the loader accepts both.
+  const bundle = read('lib/client.js').replace(/\r\n/g, '\n')
   assert.ok(bundle.startsWith('\nwindow.__ModuleLoader__.load({'))
   assert.ok(bundle.includes('id: "dsh-next-prompt"'))
   assert.ok(bundle.includes('factory(require)'))

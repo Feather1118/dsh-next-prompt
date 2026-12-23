@@ -16,7 +16,7 @@ Only that one light-colored prediction in the composer remains: there is no cand
 2. In DeepSeek Harness, open **Plugins** and choose **Add plugin**, then select the repository directory (the folder containing `package.json` and `cordis.patch.yml`).
 3. After installation, make sure the `next-prompt` row is enabled in the plugin list. Enable it manually if it is not enabled automatically.
 
-Requires DeepSeek Harness `0.3.0-rc.4` (or a compatible `0.3.x`). The repository includes the built `lib/client.js`, so installing the plugin does not require Node.js or a build step.
+Requires DeepSeek Harness `0.3.0-rc.5` (or a compatible `0.3.x`). The repository includes the built `lib/client.js`, so installing the plugin does not require Node.js or a build step.
 
 This is a community plugin and is not affiliated with DeepSeek. It is released under the MIT License.
 
