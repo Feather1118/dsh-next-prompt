@@ -49,41 +49,59 @@ const DEFAULT_PREDICTION_TIMEOUT_MS = 20000
 export const Config = Schema.object({
   autoPredict: Schema.boolean()
     .default(true)
+    .volatile()
     .description('Automatically predict the user\'s next likely reply after each completed turn in every session. Each prediction is an extra model call on the session\'s current model.'),
   maxReplyLength: Schema.number()
     .min(40)
     .max(240)
     .step(1)
     .default(160)
+    .volatile()
     .description('Maximum length of one predicted reply in characters. Longer text is shortened with an ellipsis.'),
   maxPredictionTokens: Schema.number()
     .min(200)
     .max(2000)
     .step(1)
     .default(DEFAULT_MAX_PREDICTION_TOKENS)
+    .volatile()
     .description('Maximum completion tokens, including reasoning, for one automatic prediction call.'),
   predictionTimeoutMs: Schema.number()
     .min(2000)
     .max(120000)
     .step(1)
     .default(DEFAULT_PREDICTION_TIMEOUT_MS)
+    .volatile()
     .description('Time budget in milliseconds for one automatic prediction call.'),
 })
 
-/** @param {Partial<{ autoPredict: boolean, maxReplyLength: number, maxPredictionTokens: number, predictionTimeoutMs: number }>} config */
-function settingsOf(config = {}) {
-  const options = resolvePromptOptions(config)
-  const maxPredictionTokens = Number.isFinite(config.maxPredictionTokens)
-    ? Math.max(200, Math.min(2000, Math.trunc(config.maxPredictionTokens)))
-    : DEFAULT_MAX_PREDICTION_TOKENS
-  const predictionTimeoutMs = Number.isFinite(config.predictionTimeoutMs)
-    ? Math.max(2000, Math.min(120000, Math.trunc(config.predictionTimeoutMs)))
-    : DEFAULT_PREDICTION_TIMEOUT_MS
+/** Volatile Config fields may arrive as live `Volatile<T>` wrappers (`.get()`); plain fixtures use raw values. */
+function configValue(value) {
+  return value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+}
+
+/**
+ * A live settings view over the loader config. The getters read wrapped
+ * volatile fields on every access, so a Settings page write takes effect for
+ * the next prediction without restarting the plugin or DSH.
+ * @param {any} [config]
+ */
+export function settingsOf(config = {}) {
+  const read = key => configValue(config?.[key])
   return {
-    autoPredict: config.autoPredict !== false,
-    maxReplyLength: options.maxReplyLength,
-    maxPredictionTokens,
-    predictionTimeoutMs,
+    get autoPredict() {
+      return read('autoPredict') !== false
+    },
+    get maxReplyLength() {
+      return resolvePromptOptions({ maxReplyLength: read('maxReplyLength') }).maxReplyLength
+    },
+    get maxPredictionTokens() {
+      const value = read('maxPredictionTokens')
+      return Number.isFinite(value) ? Math.max(200, Math.min(2000, Math.trunc(value))) : DEFAULT_MAX_PREDICTION_TOKENS
+    },
+    get predictionTimeoutMs() {
+      const value = read('predictionTimeoutMs')
+      return Number.isFinite(value) ? Math.max(2000, Math.min(120000, Math.trunc(value))) : DEFAULT_PREDICTION_TIMEOUT_MS
+    },
   }
 }
 

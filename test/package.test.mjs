@@ -15,6 +15,8 @@ test('manifest describes a local Web bundle with display resources and all packa
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-connection'))
+  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-locale'))
+  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'))
   assert.equal(manifest.exports['./client'], './lib/client.js')
   assert.equal(manifest.exports['./icon'], './icon.svg')
   assert.ok(manifest.files.includes('icon.svg'))
@@ -50,6 +52,10 @@ test('client bundle is wrapped for the DSH Web module loader and carries no diag
   }
   assert.ok(!read('src/client/index.tsx').includes('runDiagnostics'))
   assert.ok(!read('src/client/index.tsx').includes('runProbe'))
+  assert.ok(bundle.includes('settings.section'))
+  assert.ok(bundle.includes('configForms'))
+  assert.ok(read('index.js').includes('.volatile()'))
+  assert.equal((read('index.js').match(/\.volatile\(\)/g) ?? []).length, 4)
 })
 
 test('ghost styles cover the empty editor, a text prefix, and the composing state', () => {

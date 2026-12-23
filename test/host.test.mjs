@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Config, apply, inject, name } from '../index.js'
+import { Config, apply, inject, name, settingsOf } from '../index.js'
 
 function fakeContext() {
   const resources = { handlers: [], effects: [], rpcDisposers: 0 }
@@ -47,6 +47,40 @@ test('Host registers the automatic prediction RPC without a model-facing tool', 
   apply(ctx, {})
   assert.equal(resources.handlers.length, 1)
   assert.equal(resources.handlers[0].channel, '/next-prompt-auto')
+})
+
+test('settingsOf follows volatile fields live and clamps edited values', () => {
+  let autoPredict = true
+  let maxReplyLength = 160
+  let maxPredictionTokens = 700
+  let predictionTimeoutMs = 20000
+  const wrappers = {
+    autoPredict: { get: () => autoPredict },
+    maxReplyLength: { get: () => maxReplyLength },
+    maxPredictionTokens: { get: () => maxPredictionTokens },
+    predictionTimeoutMs: { get: () => predictionTimeoutMs },
+  }
+  const settings = settingsOf(wrappers)
+  assert.equal(settings.autoPredict, true)
+  assert.equal(settings.maxReplyLength, 160)
+  assert.equal(settings.maxPredictionTokens, 700)
+  assert.equal(settings.predictionTimeoutMs, 20000)
+
+  autoPredict = false
+  maxReplyLength = 220
+  maxPredictionTokens = 900
+  predictionTimeoutMs = 45000
+  assert.equal(settings.autoPredict, false)
+  assert.equal(settings.maxReplyLength, 220)
+  assert.equal(settings.maxPredictionTokens, 900)
+  assert.equal(settings.predictionTimeoutMs, 45000)
+
+  maxReplyLength = 999
+  maxPredictionTokens = 1
+  predictionTimeoutMs = 1
+  assert.equal(settings.maxReplyLength, 400)
+  assert.equal(settings.maxPredictionTokens, 200)
+  assert.equal(settings.predictionTimeoutMs, 2000)
 })
 
 test('the RPC handler accepts owner reads and rejects invalid or foreign callers', async () => {

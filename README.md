@@ -41,20 +41,21 @@ This is a community plugin and is not affiliated with DeepSeek. It is released u
 
 ## Configuration
 
-The bundle inserts one `next-prompt` row in `cordis.patch.yml`. These are global options that apply to every session.
+Open **Settings → Next-step suggestions** in DSH to edit the global options below directly. Change values and click **Save settings**; the values are stored in the current DSH profile and take effect for the next prediction immediately. **Restore defaults** clears the overrides. No manual edit of `cordis.patch.yml` or DSH restart is needed.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `autoPredict` | `true` | Generate predictions automatically. When off, the prediction model is not called; an existing ghost prediction can still be Tab-completed. |
-| `maxReplyLength` | `160` | Maximum characters in the single predicted reply; longer text ends with an ellipsis. |
-| `maxPredictionTokens` | `700` | Maximum output tokens, including reasoning, for one prediction request. |
-| `predictionTimeoutMs` | `20000` | Timeout for one prediction request in milliseconds. |
+| `maxReplyLength` | `160` | Maximum characters in the single predicted reply (Settings range 40–240); longer text ends with an ellipsis. |
+| `maxPredictionTokens` | `700` | Maximum output tokens, including reasoning, for one prediction request (Settings range 200–2000). |
+| `predictionTimeoutMs` | `20000` | Timeout for one prediction request (edited as 2–120 seconds in Settings). |
 
-Configuration takes effect when the plugin row is reloaded. Disabling or uninstalling the plugin removes its prediction RPC and inline ghost; no background call remains.
+Changes saved in Settings apply immediately; edits made directly to `cordis.patch.yml` take effect when the plugin row is reloaded. Disabling or uninstalling the plugin removes its prediction RPC, inline ghost and Settings section; no background call remains.
 
 ## How it works
 
 - The Client registers only the `conversation.input.overlay` slot; it no longer registers `conversation.composer.dock`. The light text is drawn by the editor's own `::after` pseudo-element and inherits the editor typography. It still shows when the editor is unfocused if the draft matches the prediction; when focused it requires the caret at the end of the draft (and avoids IME composition). A trigger menu keeps Tab for itself, and Tab insertion still uses `captureInsertion` + `insertText`. When Lexical leaves a placeholder `<br>` in an empty paragraph, that break is hidden only while a prediction is visibly shown for an empty draft, so the ghost stays on the caret's line.
+- The Client also registers `settings.section` (id `next-prompt`, order 45) with controls for automatic prediction, maximum prediction length, maximum output tokens and prediction timeout. The form reads and writes the current DSH profile through `configForms.get('next-prompt')` and follows the Host namespace with `whileServed`, so it shows no dead page when that namespace is absent. All four Host `Config` fields are marked `.volatile()` and the predictor reads them through live getters, so a saved change affects the next prediction without a restart or plugin reload.
 - On demand the Host reads the session's passive state and latest history page (without resuming or modifying the session, and without writing anything to the session log), checks that the newest turn completed normally, and sends one tool-free auxiliary request to the session's currently selected model asking for a single `{"reply":"..."}`. The request contains only bounded recent user/assistant visible text, with no tool calls, reasoning or system context. The prompt asks for a substantive next step and forbids bare acknowledgements such as `ok`, `好的`, `谢谢` or `收到`; the parser additionally strips punctuation and whitespace and rejects acknowledgement, thanks, greeting, praise and filler combinations (for example `好的，谢谢！`). If more than one is returned, only the first is used; unusable output is dropped for that turn.
 - Predictions live only in Host memory, cached per session and latest event cursor. Reloading the page or restarting the Host regenerates one on demand. Plugin disposal or a new turn aborts any in-flight prediction.
 - The plugin registers no tools and changes no system prompt, so the model-visible tools and instructions in conversations are unchanged.
