@@ -22,8 +22,13 @@ test('manifest describes a local Web bundle with display resources and all packa
   assert.ok(manifest.files.includes('icon.svg'))
   assert.ok(manifest.files.includes('cordis.patch.yml'))
   assert.ok(manifest.files.includes('locale/*.json'))
-  assert.deepEqual(Object.keys(JSON.parse(read('locale/zh.json')).meta).sort(), ['description', 'title'])
-  assert.deepEqual(Object.keys(JSON.parse(read('locale/en.json')).meta).sort(), ['description', 'title'])
+  assert.deepEqual(Object.keys(JSON.parse(read('locale/zh.json')).meta).sort(), ['description', 'detail', 'title'])
+  assert.deepEqual(Object.keys(JSON.parse(read('locale/en.json')).meta).sort(), ['description', 'detail', 'title'])
+  assert.equal(JSON.parse(read('locale/zh.json')).meta.detail, 'docs/DETAIL.zh.md')
+  assert.equal(JSON.parse(read('locale/en.json')).meta.detail, 'docs/DETAIL.md')
+  for (const detail of ['docs/DETAIL.zh.md', 'docs/DETAIL.md']) {
+    assert.ok(fs.existsSync(path.join(root, detail)), `declared detail document is missing: ${detail}`)
+  }
   assert.match(read('cordis.patch.yml'), /id: next-prompt/)
   assert.match(read('cordis.patch.yml'), /name: dsh-next-prompt/)
   assert.match(read('cordis.patch.yml'), /autoPredict: true/)
