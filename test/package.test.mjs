@@ -11,7 +11,7 @@ const manifest = JSON.parse(read('package.json'))
 test('manifest describes a local Web bundle with display resources and all packaged files', () => {
   assert.equal(manifest.name, 'dsh-next-prompt')
   assert.equal(manifest.type, 'module')
-  assert.equal(manifest.engines.dsh, '^0.3.0-rc.5')
+  assert.equal(manifest.engines.dsh, '^0.4.0-rc.1')
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-connection'))
