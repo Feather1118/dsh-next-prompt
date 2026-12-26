@@ -1,6 +1,6 @@
 {
   "name": "dsh-next-prompt",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "Shows a light, Tab-completable prediction of your next message in the DSH composer.",
   "private": true,
   "type": "module",
