@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 **Next-step suggestions** automatically predicts the single message you are most likely to send next and shows it as light ghost text directly inside the chat composer. Press **Tab** to accept the prediction as an editable draft, then **Enter** to send.
 
-Only that one light-colored prediction in the composer remains: there is no candidate strip, no candidate buttons, no label and no keyboard hint. Automatic prediction applies to every session while its composer is on screen; after each completed assistant reply the plugin generates one prediction.
+Only that one light-colored prediction in the composer remains: there is no candidate strip, no candidate buttons, no label and no keyboard hint. By default, automatic prediction applies to every session while its composer is on screen; after each completed assistant reply the plugin generates one prediction.
 
 ![Next-step suggestions](icon.svg)
 
@@ -25,6 +25,7 @@ This is a community plugin and is not affiliated with DeepSeek. It is released u
 - **Empty composer**: the single prediction appears in full as light ghost text whether or not the editor is focused. When focused, the caret must be at the end of the draft; unfocused has no such restriction.
 - **Draft matching the start of the prediction**: only the remaining suffix is previewed. For example, with “下一步是否要我继续检查文档？” typed as “下一步”, only “是否要我继续检查文档？” appears in light text.
 - **Tab** completes the current prefix into the full predicted message as one undoable edit. Tab is taken over only while the ghost is actually visible; otherwise it keeps its normal behavior (for example selecting an item in a `/` or `@` trigger menu).
+- **Esc** dismisses a visible suggestion in the focused editor without changing the draft. It stays dismissed for this cursor in the current client until a new turn or a manual request. In manual mode, **Ctrl + Alt + Space** requests the suggestion or recalls a dismissed result.
 - **Enter** is sent through the normal composer flow. The plugin never sends automatically.
 - As soon as the draft no longer matches the prediction, the light text hides; otherwise it stays.
 - Pure acknowledgement, thanks, greeting or praise replies (such as `ok`, `好的`, `谢谢`, `收到`, `嗯`, `辛苦了`, `sure`, `thanks`, and combinations like `好的，谢谢！`) are discarded and never shown as a prediction. If the model returns only one of these, the turn shows no prediction. Short replies with actionable content (for example `先跑测试`, `用方案二`, `继续`) are kept.
@@ -41,11 +42,16 @@ This is a community plugin and is not affiliated with DeepSeek. It is released u
 
 ## Configuration
 
+**Privacy and cost.** Each prediction sends up to eight recent visible user/assistant messages (up to 700 characters each, keeping the beginning and end) to the selected model. Text can contain secrets or personal data. A pinned model may use a different provider. This extra call may be billed. Use manual mode or disable predictions for sensitive conversations.
+
+**Saved settings apply to the next prediction. Reload the plugin row after editing `cordis.patch.yml` directly.** Opening Settings reads the latest Host outcome across all sessions once. It distinguishes success, unusable output, timeout, model failure and unavailable context/model. No message text is included in the status.
+
 Open **Settings → Next-step suggestions** in DSH to edit the global options below directly. Change values and click **Save settings**; the values are stored in the current DSH profile and take effect for the next prediction immediately. **Restore defaults** clears the overrides. No manual edit of `cordis.patch.yml` or DSH restart is needed. The **Prediction model** dropdown follows the current session's model by default, or you can pin any currently configured model. After pinning a model, a **Reasoning effort** dropdown shows the efforts that model supports; **Auto** uses its lowest available effort. Providers supplied by the Our Free Model plugin (`our-free-model`, `our-free-model-region`) are marked `provided by our-free-model` in their group heading, their models get a `[our-free-model]` prefix, and a note below the dropdown explains the marker.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `autoPredict` | `true` | Generate predictions automatically. When off, the prediction model is not called; an existing ghost prediction can still be Tab-completed. |
+| `autoPredict` | `true` | Master switch, including manual requests. |
+| `autoPredictSessions` | `mounted` | `mounted` starts automatically for mounted composers. `active-only` starts only with both the window and editor focused. `manual` requires Ctrl + Alt + Space in the editor. Existing results are reused for the same cursor. |
 | `maxReplyLength` | `160` | Maximum characters in the single predicted reply (Settings range 40–240); longer text ends with an ellipsis. |
 | `maxPredictionTokens` | `700` | Maximum output tokens, including reasoning, for one prediction request (Settings range 200–2000). |
 | `predictionTimeoutMs` | `20000` | Timeout for one prediction request (edited as 2–120 seconds in Settings). |
@@ -66,14 +72,16 @@ Changes saved in Settings apply immediately; edits made directly to `cordis.patc
 
 ## Known limitations
 
-- **Additional model calls**: every opened session whose turn completes makes one extra prediction request. By default it uses that session's current model; if another prediction model is pinned, it is billed to and consumes tokens from that model, which may incur extra cost. It is on by default and can be disabled with `autoPredict`, or bounded with `maxPredictionTokens` and `predictionTimeoutMs`. Higher reasoning efforts are slower and use more tokens; prediction quality still depends on the chosen model and the conversation.
+- **Additional model calls**: by default, every opened session whose turn completes makes one extra prediction request. By default it uses that session's current model; if another prediction model is pinned, it is billed to and consumes tokens from that model, which may incur extra cost. It is on by default and can be disabled with `autoPredict`, or bounded with `maxPredictionTokens` and `predictionTimeoutMs`. Higher reasoning efforts are slower and use more tokens; prediction quality still depends on the chosen model and the conversation.
 - Predictions are generated only while the session's composer is mounted and the Client is polling; sessions that are never opened are not precomputed. The first prediction after opening an old session or finishing a turn needs an extra model round trip.
 - Only plain-text drafts are predicted; a draft with reference chips or attachments does not show the ghost. Composer takeovers by other plugins hide it.
-- The ghost is a visual pseudo-element in the editor: it is not exposed in the accessibility tree or announced by screen readers. The candidate buttons and status announcement were removed as requested.
+- A separate polite live region announces the full suggestion while the editor is focused. Matching a longer prefix does not change the announcement.
 - The model's guess from recent history may be inaccurate or off-topic; review accepted text before sending.
 - Inline ghost rendering relies on modern CSS (`:has()` and custom properties), supported by the current Electron and current mainstream browsers.
 
 ## Development
+
+Use Node.js 24 for tests. The suite covers parsing, clipping, model routing, timeouts, cancellation, session isolation, policy gating, RPC ownership, volatile config, packaging and polling races. Verify IME, menus, keyboard shortcuts and screen readers in DSH manually. Pending reads poll every 350 ms. Stable ready and idle reads back off from 3 to 24 s and 1.5 to 12 s respectively. A completed turn wakes the store immediately.
 
 ```sh
 npm install

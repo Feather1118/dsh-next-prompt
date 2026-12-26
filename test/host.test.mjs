@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createVolatile, updateVolatile } from '@deepseek-ai/cosmokit'
 import { Config, apply, inject, name, settingsOf } from '../index.js'
 
 function fakeContext(llm = {}) {
@@ -58,13 +59,13 @@ test('settingsOf follows volatile fields live and clamps edited values', () => {
   let predictModel = ''
   let predictReasoningEffort = ''
   const wrappers = {
-    autoPredict: { get: () => autoPredict },
-    maxReplyLength: { get: () => maxReplyLength },
-    maxPredictionTokens: { get: () => maxPredictionTokens },
-    predictionTimeoutMs: { get: () => predictionTimeoutMs },
-    predictProvider: { get: () => predictProvider },
-    predictModel: { get: () => predictModel },
-    predictReasoningEffort: { get: () => predictReasoningEffort },
+    autoPredict: createVolatile(autoPredict),
+    maxReplyLength: createVolatile(maxReplyLength),
+    maxPredictionTokens: createVolatile(maxPredictionTokens),
+    predictionTimeoutMs: createVolatile(predictionTimeoutMs),
+    predictProvider: createVolatile(predictProvider),
+    predictModel: createVolatile(predictModel),
+    predictReasoningEffort: createVolatile(predictReasoningEffort),
   }
   const settings = settingsOf(wrappers)
   assert.equal(settings.autoPredict, true)
@@ -82,6 +83,10 @@ test('settingsOf follows volatile fields live and clamps edited values', () => {
   predictProvider = ' openrouter '
   predictModel = ' strong-model '
   predictReasoningEffort = ' high '
+  for (const [key, value] of Object.entries({ autoPredict, maxReplyLength, maxPredictionTokens,
+    predictionTimeoutMs, predictProvider, predictModel, predictReasoningEffort })) {
+    updateVolatile(wrappers[key], createVolatile(value))
+  }
   assert.equal(settings.autoPredict, false)
   assert.equal(settings.maxReplyLength, 220)
   assert.equal(settings.maxPredictionTokens, 900)
@@ -93,6 +98,9 @@ test('settingsOf follows volatile fields live and clamps edited values', () => {
   maxReplyLength = 999
   maxPredictionTokens = 1
   predictionTimeoutMs = 1
+  for (const [key, value] of Object.entries({ maxReplyLength, maxPredictionTokens, predictionTimeoutMs })) {
+    updateVolatile(wrappers[key], createVolatile(value))
+  }
   assert.equal(settings.maxReplyLength, 400)
   assert.equal(settings.maxPredictionTokens, 200)
   assert.equal(settings.predictionTimeoutMs, 2000)
@@ -159,6 +167,11 @@ test('the RPC handler accepts owner reads and rejects invalid or foreign callers
   const empty = await handler('get', { sessionId: 'session-empty' }, signal, owner)
   assert.deepEqual(empty, { ok: true, value: { state: 'none', reply: '' } })
 
+  assert.deepEqual(await handler('status', {}, signal, owner), { ok: true, value: 'unknown' })
+  assert.equal((await handler('status', {}, signal, { principal: { kind: 'guest' } })).ok, false)
+  const detailed = await handler('get', { sessionId: 'session-empty', details: true }, signal, owner)
+  assert.equal(detailed.policy, 'mounted')
+
   const wrongMethod = await handler('set', { sessionId: 'session-empty' }, signal, owner)
   assert.equal(wrongMethod.ok, false)
   assert.equal(wrongMethod.error.code, 'next-prompt/forbidden')
@@ -182,4 +195,13 @@ test('disposing the plugin releases the RPC and predictor effects', () => {
   assert.equal(resources.effects.length, 2)
   for (const dispose of resources.effects) dispose()
   assert.equal(resources.rpcDisposers, 1)
+})
+
+test('ordinary get methods are never invoked and malformed config fails closed', () => {
+  const impostor = { get() { throw new Error('must not call') } }
+  const settings = settingsOf({ autoPredict: impostor, predictModel: impostor, autoPredictSessions: 'invalid' })
+  assert.equal(settings.autoPredict, false)
+  assert.equal(settings.predictModel, '')
+  assert.equal(settings.autoPredictSessions, 'manual')
+  assert.equal(settingsOf().autoPredictSessions, 'mounted')
 })

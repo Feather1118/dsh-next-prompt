@@ -3,6 +3,7 @@
       name: dsh-next-prompt
       config:
         autoPredict: true
+        autoPredictSessions: mounted
         maxReplyLength: 160
         maxPredictionTokens: 700
         predictionTimeoutMs: 20000

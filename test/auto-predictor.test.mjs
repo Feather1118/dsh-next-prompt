@@ -364,3 +364,66 @@ test('the model route falls back to recorded request metadata when projections l
   assert.deepEqual(await predictor.get('s1', signal), { state: 'ready', reply: '下一步继续？' })
   predictor.dispose()
 })
+
+test('timeout ends pending even if the adapter ignores abort and settles later', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = Promise.withResolvers()
+  const predictor = new AutoPredictor({
+    controller: fakeController(completedEvents()), settings: SETTINGS,
+    llm: { prepareCall: () => pending.promise },
+  })
+  await predictor.get('s')
+  const entry = predictor.entries.get('s')
+  t.mock.timers.tick(SETTINGS.predictionTimeoutMs)
+  assert.equal(entry.controller.signal.aborted, true)
+  assert.deepEqual(await predictor.get('s'), AUTO_NONE)
+  assert.equal(predictor.lastOutcome, 'timeout')
+  pending.reject(new Error('late rejection'))
+  await entry.done
+  assert.equal(predictor.lastOutcome, 'timeout')
+  assert.equal(predictor.entries.get('s'), entry)
+})
+
+test('invalidating an outstanding call does not report a timeout or publish stale data', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = Promise.withResolvers()
+  const predictor = new AutoPredictor({
+    controller: fakeController(completedEvents()), settings: SETTINGS,
+    llm: { prepareCall: () => pending.promise },
+  })
+  await predictor.get('s')
+  const entry = predictor.entries.get('s')
+  predictor.invalidate('s')
+  t.mock.timers.tick(SETTINGS.predictionTimeoutMs)
+  pending.resolve({})
+  await entry.done
+  assert.equal(predictor.lastOutcome, 'unknown')
+  assert.equal(predictor.entries.size, 0)
+})
+
+test('manual and active-only modes gate generation but keep cached reads free', async () => {
+  for (const [policy, intent] of [['manual', { manual: true }], ['active-only', { focused: true }]]) {
+    const llm = fakeLlm('{"reply":"Run the tests"}')
+    const predictor = new AutoPredictor({
+      controller: fakeController(completedEvents()), llm, settings: { ...SETTINGS, autoPredictSessions: policy },
+    })
+    assert.deepEqual(await predictor.get('s'), AUTO_NONE)
+    assert.equal(llm.calls.length, 0)
+    await predictor.get('s', undefined, intent)
+    await predictor.entries.get('s').done
+    assert.equal((await predictor.get('s')).state, 'ready')
+    assert.equal(predictor.lastOutcome, 'ready')
+    assert.equal(llm.calls.length, 1)
+  }
+})
+
+test('empty suggestions and provider errors have different outcomes', async () => {
+  for (const fail of [false, true]) {
+    const predictor = new AutoPredictor({
+      controller: fakeController(completedEvents()), llm: fakeLlm('{"reply":"ok"}', { fail }), settings: SETTINGS,
+    })
+    await predictor.get('s')
+    await predictor.entries.get('s').done
+    assert.equal(predictor.lastOutcome, fail ? 'failed' : 'empty')
+  }
+})

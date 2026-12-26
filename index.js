@@ -41,6 +41,8 @@ async function importRuntime(specifier) {
 
 const { default: Schema } = await importRuntime('@deepseek-ai/schemastery')
 
+const { isVolatile } = await importRuntime('@deepseek-ai/cosmokit')
+
 export const name = 'next-prompt'
 export const inject = ['llm', 'sessionController']
 
@@ -54,7 +56,11 @@ export const Config = Schema.object({
   autoPredict: Schema.boolean()
     .default(true)
     .volatile()
-    .description('Automatically predict the user\'s next likely reply after each completed turn in every session. Each prediction is an extra model call on the session\'s current model.'),
+    .description('Send recent visible conversation text to the selected model for an extra, potentially billable prediction request.'),
+  autoPredictSessions: Schema.string()
+    .default('mounted')
+    .volatile()
+    .description('Start predictions for mounted composers, the focused composer only (active-only), or on shortcut (manual).'),
   maxReplyLength: Schema.number()
     .min(40)
     .max(240)
@@ -92,7 +98,7 @@ export const Config = Schema.object({
 
 /** Volatile Config fields may arrive as live `Volatile<T>` wrappers (`.get()`); plain fixtures use raw values. */
 function configValue(value) {
-  return value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+  return isVolatile(value) ? value.get() : value
 }
 
 /**
@@ -105,7 +111,13 @@ export function settingsOf(config = {}) {
   const read = key => configValue(config?.[key])
   return {
     get autoPredict() {
-      return read('autoPredict') !== false
+      const value = read('autoPredict')
+      return value === undefined || value === true
+    },
+    get autoPredictSessions() {
+      const policy = read('autoPredictSessions')
+      if (policy === undefined || policy === 'mounted') return 'mounted'
+      return policy === 'active-only' ? policy : 'manual'
     },
     get maxReplyLength() {
       return resolvePromptOptions({ maxReplyLength: read('maxReplyLength') }).maxReplyLength
@@ -256,6 +268,7 @@ export function apply(ctx, config = {}) {
             }
           }
           try {
+            if (method === 'status') return { ok: true, value: predictor.lastOutcome }
             if (method === NEXT_PROMPT_RPC_MODELS) {
               return { ok: true, value: await listPredictionModels(ctx.llm, signal) }
             }
@@ -286,8 +299,13 @@ export function apply(ctx, config = {}) {
                 error: { code: 'next-prompt/bad-request', message: 'sessionId is required.', details: {} },
               }
             }
-            const value = await predictor.get(sessionId, signal)
-            return { ok: true, value }
+            const value = await predictor.get(sessionId, signal, payload)
+            if (payload?.details !== true) return { ok: true, value }
+            return {
+              ok: true, value,
+              cursor: predictor.entries.get(sessionId)?.cursor,
+              policy: settings.autoPredict ? settings.autoPredictSessions : 'off',
+            }
           } catch (error) {
             if (signal?.aborted) throw error
             return {

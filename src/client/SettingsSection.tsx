@@ -5,6 +5,7 @@
  * model picker and its reasoning efforts come from read-only Host RPCs backed
  * by the live LLM adapter registry.
  */
+import type { AutoPredictionClient } from './auto-client'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import {
@@ -16,6 +17,7 @@ import {
 
 interface ConfigValue {
   autoPredict?: boolean
+  autoPredictSessions?: string
   maxReplyLength?: number
   maxPredictionTokens?: number
   predictionTimeoutMs?: number
@@ -49,6 +51,7 @@ interface RpcConnection {
 }
 
 export interface SettingsSectionProps {
+  auto: AutoPredictionClient
   scope: ConfigFormScope
   connection?: RpcConnection
   t?: (key: string) => string
@@ -58,6 +61,7 @@ type NumericKey = 'maxReplyLength' | 'maxPredictionTokens' | 'timeoutSeconds'
 
 interface Draft {
   autoPredict: boolean
+  autoPredictSessions: string
   maxReplyLength: string
   maxPredictionTokens: string
   timeoutSeconds: string
@@ -104,6 +108,7 @@ const DEFAULT_REPLY_LENGTH = 160
 const DEFAULT_MAX_TOKENS = 700
 const FIELDS = [
   'autoPredict',
+  'autoPredictSessions',
   'maxReplyLength',
   'maxPredictionTokens',
   'predictionTimeoutMs',
@@ -128,6 +133,7 @@ const stringOr = (value: unknown): string => typeof value === 'string' ? value :
 function toDraft(value: ConfigValue | undefined): Draft {
   return {
     autoPredict: value?.autoPredict !== false,
+    autoPredictSessions: value?.autoPredictSessions ?? 'mounted',
     maxReplyLength: String(numberOr(value?.maxReplyLength, DEFAULT_REPLY_LENGTH)),
     maxPredictionTokens: String(numberOr(value?.maxPredictionTokens, DEFAULT_MAX_TOKENS)),
     timeoutSeconds: String(numberOr(value?.predictionTimeoutMs, DEFAULT_TIMEOUT_SECONDS * 1000) / 1000),
@@ -182,13 +188,25 @@ const styles: Record<string, CSSProperties> = {
   footer: { margin: 0, fontSize: '12px', lineHeight: 1.6, color: COLOR_SECONDARY },
 }
 
-export function SettingsSection({ scope, connection, t }: SettingsSectionProps): ReactNode {
+export function SettingsSection({ scope, connection, t, auto }: SettingsSectionProps): ReactNode {
   const subscribe = useCallback((listener: () => void) => scope.subscribe(listener), [scope])
   const getSnapshot = useCallback(() => scope.getSnapshot(), [scope])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot)
 
   const connectionRef = useRef(connection)
   connectionRef.current = connection
+
+  const [outcome, setOutcome] = useState('unknown')
+  useEffect(() => {
+    if (!connection) return
+    const controller = new AbortController()
+    connection.rpc.call(NEXT_PROMPT_CHANNEL, 'status', {}, controller.signal).then(result => {
+      if (!controller.signal.aborted) setOutcome(result?.ok ? result.value : 'offline')
+    }).catch(() => {
+      if (!controller.signal.aborted) setOutcome('offline')
+    })
+    return () => controller.abort()
+  }, [connection])
 
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState<'save' | 'reset' | null>(null)
@@ -327,6 +345,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
     try {
       const writes: [string, unknown][] = [
         ['autoPredict', shown.autoPredict],
+        ['autoPredictSessions', shown.autoPredictSessions],
         ['maxReplyLength', maxReplyLength],
         ['maxPredictionTokens', maxPredictionTokens],
         ['predictionTimeoutMs', timeoutMs],
@@ -336,6 +355,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
       ]
       const accepted = await applyOps(writes.map(([field, value]) => ({ op: 'set', path: [field], value })))
       if (!accepted) throw new Error('config write rejected')
+      auto.refresh()
       setDraft(null)
       setNotice({ ok: true, text: label('saved') })
     } catch {
@@ -351,6 +371,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
     try {
       const accepted = await applyOps(FIELDS.map(field => ({ op: 'unset', path: [field] })))
       if (!accepted) throw new Error('config clear rejected')
+      auto.refresh()
       setDraft(null)
       setNotice({ ok: true, text: label('resetDone') })
     } catch {
@@ -408,6 +429,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
     <section style={styles.section} aria-labelledby="dsh-next-prompt-settings-title">
       <h2 id="dsh-next-prompt-settings-title" style={styles.heading}>{label('title')}</h2>
       <p style={styles.intro}>{label('intro')}</p>
+      <p style={styles.status}>{label('recent')} {label('outcome_' + outcome)}</p>
       <div style={styles.panel}>
         <div style={{ ...styles.row, borderTop: 'none' }}>
           <div style={styles.copy}>
@@ -427,6 +449,21 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
           </div>
         </div>
 
+        <div style={{ ...styles.row, borderTop: `1px solid ${COLOR_BORDER}` }}>
+          <div style={styles.copy}>
+            <label htmlFor="dsh-next-prompt-policy" style={styles.label}>{label('policy')}</label>
+            <span style={styles.hint}>{label('policyHint')}</span>
+          </div>
+          <div style={styles.control}>
+            <select id="dsh-next-prompt-policy" style={styles.select}
+              disabled={disabled || !shown.autoPredict} value={shown.autoPredictSessions}
+              onChange={event => edit({ autoPredictSessions: event.target.value })}>
+              <option value="mounted">{label('mounted')}</option>
+              <option value="active-only">{label('activeOnly')}</option>
+              <option value="manual">{label('manual')}</option>
+            </select>
+          </div>
+        </div>
         <div style={{ ...styles.row, borderTop: `1px solid ${COLOR_BORDER}` }}>
           <div style={styles.copy}>
             <label htmlFor="dsh-next-prompt-model" style={styles.label}>{label('modelLabel')}</label>
@@ -549,7 +586,7 @@ export function SettingsSection({ scope, connection, t }: SettingsSectionProps):
           {notice.text}
         </p>
       ) : null}
-      <p style={styles.footer}>{label('footerNote')}</p>
+      <p style={styles.footer}>{label('reload')} {label('footerNote')}</p>
     </section>
   )
 }

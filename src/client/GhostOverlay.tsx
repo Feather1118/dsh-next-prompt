@@ -22,6 +22,8 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
   const removed = useSession(state => state.removed)
   const predicted = useAutoSuggestion(auto, sessionId, running)
 
+  const store = auto.store(sessionId)
+  const [focused, setFocused] = useState(false)
   const draft = input?.draft ?? ''
   const draftRev = input?.draftRev ?? -1
   const eligible =
@@ -57,6 +59,9 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
     const card = anchor?.closest('[data-composer-card]') ?? null
     const editor = card?.querySelector<HTMLElement>('[data-composer-input]') ?? null
     const live = latest.current
+    const active = editor !== null && document.activeElement === editor && document.hasFocus()
+    setFocused(active)
+    store.setFocused(active)
     let next = false
     if (editor !== null && live.ready) {
       if (document.activeElement !== editor) {
@@ -73,7 +78,7 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
       }
     }
     setCaretAtEnd(previous => (previous === next ? previous : next))
-  }, [])
+  }, [store])
 
   // Recompute after every commit so a changed draft, turn state or prediction is
   // reflected before paint. Selection-only changes arrive through the listeners below.
@@ -88,17 +93,22 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
       frame = requestAnimationFrame(refreshCaret)
     }
     document.addEventListener('selectionchange', schedule)
-    document.addEventListener('focusin', schedule)
-    document.addEventListener('focusout', schedule)
+    document.addEventListener('focusin', refreshCaret)
+    document.addEventListener('focusout', refreshCaret)
     window.addEventListener('resize', schedule)
+    window.addEventListener('focus', refreshCaret)
+    window.addEventListener('blur', refreshCaret)
     return () => {
       cancelAnimationFrame(frame)
       document.removeEventListener('selectionchange', schedule)
-      document.removeEventListener('focusin', schedule)
-      document.removeEventListener('focusout', schedule)
+      document.removeEventListener('focusin', refreshCaret)
+      document.removeEventListener('focusout', refreshCaret)
       window.removeEventListener('resize', schedule)
+      window.removeEventListener('focus', refreshCaret)
+      window.removeEventListener('blur', refreshCaret)
+      store.setFocused(false)
     }
-  }, [refreshCaret])
+  }, [refreshCaret, store])
 
   const showGhost = eligible && match !== null && caretAtEnd
   const reply = match?.reply ?? null
@@ -128,7 +138,9 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
   // A trigger menu consumes Tab first and marks the event defaultPrevented.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+      const manual = event.code === 'Space' && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey
+      if (!manual && ((event.key !== 'Tab' && event.key !== 'Escape') ||
+          event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)) return
       if (event.defaultPrevented || event.isComposing) return
 
       const anchor = anchorRef.current
@@ -138,12 +150,19 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
       if (!(target instanceof Node) || !card.contains(target)) return
 
       const live = latest.current
-      if (!live.ready || live.reply === null || live.suffix === '') return
       if (card.querySelector('[data-trigger-menu]') !== null) return
 
       const editor = card.querySelector<HTMLElement>('[data-composer-input]')
       if (editor === null || document.activeElement !== editor) return
       if (editor.hasAttribute('data-composer-composing')) return
+      if (manual) {
+        if (!event.repeat && eligible && store.request()) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        return
+      }
+      if (!live.ready || live.reply === null || live.suffix === '') return
       if (editor.getAttribute(NEXT_PROMPT_GHOST_ATTRIBUTE) !== live.suffix) return
 
       let span
@@ -161,15 +180,22 @@ export function GhostOverlay(props: NextPromptSlotProps): ReactNode {
 
       event.preventDefault()
       event.stopPropagation()
+      if (event.key === 'Escape') {
+        store.dismiss()
+        return
+      }
       live.inputActions.insertText(live.suffix, span)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [])
+  }, [store, eligible])
 
   return (
     <>
       <style>{NEXT_PROMPT_CSS}</style>
+      <span aria-live="polite" aria-atomic="true" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>
+        {focused && showGhost && reply ? props.translate('announcement') + reply : ''}
+      </span>
       <span ref={anchorRef} hidden aria-hidden="true" data-dsh-next-prompt-anchor="" data-session-id={sessionId} />
     </>
   )

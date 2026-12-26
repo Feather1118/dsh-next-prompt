@@ -185,7 +185,7 @@ export class AutoPredictor {
    * @param {{
    *   llm: any,
    *   controller: any,
-   *   settings: { autoPredict?: boolean, maxReplyLength: number, maxPredictionTokens: number, predictionTimeoutMs: number },
+   *   settings: { autoPredict?: boolean, autoPredictSessions?: string, maxReplyLength: number, maxPredictionTokens: number, predictionTimeoutMs: number },
    *   logger?: any,
    *   now?: () => number,
    * }} deps
@@ -204,6 +204,7 @@ export class AutoPredictor {
     this.checking = new Map()
     /** @type {Map<string, number>} */
     this.epochs = new Map()
+    this.lastOutcome = 'unknown'
     this.settingsKey = null
     this.revision = 0
   }
@@ -212,6 +213,7 @@ export class AutoPredictor {
   syncSettings() {
     const key = JSON.stringify([
       this.settings.autoPredict !== false,
+      this.settings.autoPredictSessions,
       this.settings.maxReplyLength,
       this.settings.maxPredictionTokens,
       this.settings.predictionTimeoutMs,
@@ -252,8 +254,9 @@ export class AutoPredictor {
    * `none`, `pending`, or `ready`; callers poll while pending.
    * @param {string} sessionId
    * @param {AbortSignal | undefined} signal - Cancels only this read request.
+   * @param {{manual?: boolean, focused?: boolean}} [intent]
    */
-  async get(sessionId, signal) {
+  async get(sessionId, signal, intent = {}) {
     this.syncSettings()
     if (this.settings.autoPredict === false) return AUTO_NONE
     if (typeof sessionId !== 'string' || sessionId === '') return AUTO_NONE
@@ -282,6 +285,10 @@ export class AutoPredictor {
     const inProgress = this.checking.get(sessionId)
     if (inProgress !== undefined) return inProgress
 
+    // Restricted modes may still read an existing prediction without starting a call.
+    const policy = this.settings.autoPredictSessions
+    if (policy === 'manual' && intent.manual !== true) return AUTO_NONE
+    if (policy === 'active-only' && intent.focused !== true) return AUTO_NONE
     const check = this.refresh(sessionId, cursor, signal)
     this.checking.set(sessionId, check)
     try {
@@ -319,6 +326,7 @@ export class AutoPredictor {
       const route = await this.routeFor(sessionId, events, signal)
       if ((this.epochs.get(sessionId) ?? 0) !== epoch || this.revision !== revision) return AUTO_NONE
       if (route === null) {
+        this.lastOutcome = 'unavailable'
         this.checked.set(sessionId, cursor)
         return AUTO_NONE
       }
@@ -340,6 +348,8 @@ export class AutoPredictor {
       return viewOf(entry)
     } catch (error) {
       if (signal?.aborted) throw error
+      if ((this.epochs.get(sessionId) ?? 0) !== epoch || this.revision !== revision) return AUTO_NONE
+      this.lastOutcome = 'unavailable'
       this.checked.set(sessionId, cursor)
       return AUTO_NONE
     }
@@ -374,6 +384,11 @@ export class AutoPredictor {
   async generate(sessionId, entry, messages, route) {
     const timeoutMs = Math.max(500, this.settings.predictionTimeoutMs)
     const timer = setTimeout(() => {
+      if (this.entries.get(sessionId) !== entry || entry.status !== 'pending') return
+      // Publish a terminal state even when the provider ignores cancellation.
+      entry.status = 'failed'
+      entry.error = 'timeout'
+      this.lastOutcome = 'timeout'
       entry.controller.abort(new Error('next-prompt prediction timed out'))
     }, timeoutMs)
     timer.unref?.()
@@ -432,16 +447,19 @@ export class AutoPredictor {
       if (reply === '') {
         entry.status = 'failed'
         entry.error = 'no usable reply'
+        this.lastOutcome = 'empty'
         return
       }
       entry.status = 'ready'
+      this.lastOutcome = 'ready'
       entry.reply = reply
       entry.completedAt = this.now()
     } catch (error) {
       if (entry.controller.signal.aborted || this.entries.get(sessionId) !== entry) return
       entry.status = 'failed'
-      entry.error = error instanceof Error ? error.message : String(error)
-      this.logger?.warn?.(`[next-prompt] automatic prediction failed: ${entry.error}`)
+      entry.error = 'request failed'
+      this.lastOutcome = 'failed'
+      this.logger?.warn?.('[next-prompt] automatic prediction failed')
     } finally {
       clearTimeout(timer)
     }
