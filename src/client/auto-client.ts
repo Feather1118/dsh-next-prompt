@@ -12,6 +12,9 @@ export interface AutoStoreFace {
   subscribe(listener: () => void): () => void
   getSnapshot(): AutoPredictionSnapshot
   poke(): void
+  setFocused(value: boolean): void
+  dismiss(): void
+  request(): boolean
   reset(): void
 }
 
@@ -35,6 +38,14 @@ class SessionPredictionStore implements AutoStoreFace {
   private inFlight = false
   private stopped = true
   private disposed = false
+  private policy = 'mounted'
+  private focused = false
+  private manual = false
+  private queued = false
+  private cursor?: number
+  private dismissed?: number
+  private previousState = ''
+  private delay = 0
 
   constructor(private readonly sessionId: string, private readonly connection: ConnectionFace) {}
 
@@ -49,20 +60,53 @@ class SessionPredictionStore implements AutoStoreFace {
 
   getSnapshot = (): AutoPredictionSnapshot => this.snapshot
 
+  setFocused = (value: boolean): void => {
+    if (this.focused === value) return
+    this.focused = value
+    if (value && this.policy === 'active-only') this.poke()
+  }
+
+  dismiss = (): void => {
+    if (!this.snapshot.reply || this.cursor === undefined) return
+    this.dismissed = this.cursor
+    this.setSnapshot(EMPTY_SNAPSHOT)
+  }
+
+  request = (): boolean => {
+    if (this.stopped || this.disposed || this.policy !== 'manual') return false
+    this.dismissed = undefined
+    this.manual = true
+    this.poke()
+    return true
+  }
+
   poke = (): void => {
     if (this.stopped || this.disposed) return
+    this.previousState = ''
+    if (this.inFlight) {
+      this.queued = true
+      return
+    }
     this.clearTimer()
     void this.poll()
   }
 
   reset = (): void => {
     if (this.disposed) return
+    this.dismissed = undefined
+    this.cancel()
+    if (!this.stopped) this.schedule(RESET_POLL_MS)
+  }
+
+  private cancel(): void {
+    this.manual = false
+    this.queued = false
+    this.previousState = ''
     this.clearTimer()
     this.controller?.abort()
     this.controller = undefined
     this.inFlight = false
     this.setSnapshot(EMPTY_SNAPSHOT)
-    if (!this.stopped) this.timer = setTimeout(() => { void this.poll() }, RESET_POLL_MS)
   }
 
   dispose(): void {
@@ -79,11 +123,8 @@ class SessionPredictionStore implements AutoStoreFace {
 
   private stop(): void {
     this.stopped = true
-    this.clearTimer()
-    this.controller?.abort()
-    this.controller = undefined
-    this.inFlight = false
-    this.setSnapshot(EMPTY_SNAPSHOT)
+    this.focused = false
+    this.cancel()
   }
 
   private clearTimer(): void {
@@ -113,34 +154,54 @@ class SessionPredictionStore implements AutoStoreFace {
     this.inFlight = true
     const controller = new AbortController()
     this.controller = controller
+    const focused = this.focused
+    const manual = this.manual
+    this.manual = false
     let delay = IDLE_POLL_MS
     try {
       const result = await this.connection.rpc.call(
         NEXT_PROMPT_CHANNEL,
         NEXT_PROMPT_RPC_GET,
-        { sessionId: this.sessionId },
+        { sessionId: this.sessionId, details: true, focused, manual },
         controller.signal,
       )
       if (controller.signal.aborted) return
       if (result?.ok) {
         const value = result.value
-        const reply = value?.state === 'ready' && typeof value.reply === 'string' ? value.reply : ''
-        this.setSnapshot(reply === '' ? EMPTY_SNAPSHOT : Object.freeze({ reply }))
-        delay = value?.state === 'pending' ? PENDING_POLL_MS : value?.state === 'ready' ? READY_POLL_MS : IDLE_POLL_MS
+        this.policy = result.policy
+        if (!focused && this.focused && this.policy === 'active-only') this.queued = true
+        const state = value?.state
+        const reply = state === 'ready' && typeof value.reply === 'string' ? value.reply : ''
+        this.cursor = result.cursor
+        const visible = this.dismissed !== undefined && this.dismissed === this.cursor ? '' : reply
+        const key = JSON.stringify([state, this.cursor, reply, this.policy])
+        const base = state === 'ready' ? READY_POLL_MS : IDLE_POLL_MS
+        delay = state === 'pending' ? PENDING_POLL_MS
+          : this.previousState === key ? Math.min(base * 8, this.delay * 2) : base
+        this.previousState = key
+        this.delay = delay
+        this.setSnapshot(visible === '' ? EMPTY_SNAPSHOT : Object.freeze({ reply: visible }))
       } else {
+        this.previousState = ''
         this.setSnapshot(EMPTY_SNAPSHOT)
       }
     } catch {
       // A transport cancellation or transient failure simply leaves the ghost
       // hidden until the next scheduled poll. Never log a per-poll error burst.
-      if (!controller.signal.aborted) this.setSnapshot(EMPTY_SNAPSHOT)
+      if (!controller.signal.aborted) {
+        this.previousState = ''
+        this.setSnapshot(EMPTY_SNAPSHOT)
+      }
     } finally {
       // reset()/stop() may have aborted this request and started a new one;
       // only the still-current request owns the scheduling state.
       if (this.controller === controller) {
         this.controller = undefined
         this.inFlight = false
-        if (!this.stopped && !this.disposed) this.schedule(delay)
+        if (this.queued) {
+          this.queued = false
+          this.poke()
+        } else this.schedule(delay)
       }
     }
   }
@@ -158,6 +219,10 @@ export class AutoPredictionClient {
       this.stores.set(sessionId, store)
     }
     return store
+  }
+
+  refresh(): void {
+    for (const store of this.stores.values()) store.poke()
   }
 
   dispose(): void {

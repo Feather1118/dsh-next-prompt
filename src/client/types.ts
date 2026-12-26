@@ -42,4 +42,5 @@ export interface NextPromptSlotProps {
   useInput: PromptUseInput
   inputActions: PromptInputActions
   auto: AutoPredictionClient
+  translate: (key: string) => string
 }

@@ -56,7 +56,7 @@ test('client bundle is wrapped for the DSH Web module loader and carries no diag
   assert.ok(bundle.includes('settings.section'))
   assert.ok(bundle.includes('configForms'))
   assert.ok(read('index.js').includes('.volatile()'))
-  assert.equal((read('index.js').match(/\.volatile\(\)/g) ?? []).length, 7)
+  assert.equal((read('index.js').match(/\.volatile\(\)/g) ?? []).length, 8)
   assert.ok(bundle.includes('predictProvider'))
   assert.ok(bundle.includes('model-info'))
   assert.ok(bundle.includes('our-free-model'))

@@ -40,7 +40,7 @@
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "test:unit": "node --test test/shared.test.mjs test/auto-predictor.test.mjs test/host.test.mjs test/package.test.mjs"
+    "test:unit": "node --test test/shared.test.mjs test/auto-predictor.test.mjs test/host.test.mjs test/package.test.mjs test/auto-client.test.mjs"
   },
   "dsh": {
     "bundle": {
@@ -61,6 +61,8 @@
     }
   },
   "devDependencies": {
+    "@deepseek-ai/cosmokit": "1.10.1",
+    "@deepseek-ai/schemastery": "3.20.1",
     "esbuild": "^0.25.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
